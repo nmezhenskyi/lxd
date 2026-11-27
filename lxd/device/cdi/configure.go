@@ -45,6 +45,19 @@ func specDevToNativeDev(configDevices *ConfigDevices, d specs.DeviceNode) error 
 	return nil
 }
 
+// nvidiaDeviceListAsVolumeMountsRoot is the directory in which the NVIDIA Container Runtime looks for
+// device requests passed as volume mounts (mirrors DeviceListAsVolumeMountsRoot in nvidia-container-toolkit).
+const nvidiaDeviceListAsVolumeMountsRoot = "/var/run/nvidia-container-devices"
+
+// isNvidiaDeviceListVolumeMount reports whether containerPath is a device request marker for the NVIDIA Container Runtime.
+// The NVIDIA CDI spec generator adds such a mount ("/dev/null" onto "void") to prevent the NVIDIA Container Runtime
+// from injecting devices again. It is only meaningful to that runtime and, as "/var/run" is usually a symlink to "/run",
+// LXC cannot set it up safely.
+func isNvidiaDeviceListVolumeMount(containerPath string) bool {
+	cleanPath := filepath.Clean(containerPath)
+	return cleanPath == nvidiaDeviceListAsVolumeMountsRoot || strings.HasPrefix(cleanPath, nvidiaDeviceListAsVolumeMountsRoot+"/")
+}
+
 // specMountToNativeDev builds a list of disk mounts to be created from a CDI spec.
 func specMountToNativeDev(configDevices *ConfigDevices, cdiID ID, mounts []*specs.Mount) ([]SymlinkEntry, error) {
 	if len(mounts) == 0 {
@@ -60,6 +73,10 @@ func specMountToNativeDev(configDevices *ConfigDevices, cdiID ID, mounts []*spec
 	}
 
 	for _, mount := range mounts {
+		if cdiID.Vendor == NVIDIA && isNvidiaDeviceListVolumeMount(mount.ContainerPath) {
+			continue
+		}
+
 		if mount.HostPath == "" || mount.ContainerPath == "" {
 			return nil, fmt.Errorf("The hostPath or containerPath is empty in the CDI mount: %v", *mount)
 		}
